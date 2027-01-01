@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet,
   ScrollView,
 } from 'react-native';
-import * as Speech from 'expo-speech';
-import { IDIOMAS, Idioma, traducir } from '../data/idiomas';
+import { IDIOMAS, Idioma } from '../data/idiomas';
+import { fueCancelado, mensajeDeError, traducir } from '../services/traduccion';
+import { decir } from '../services/voz';
 import SelectorIdioma from './SelectorIdioma';
 
 interface Frase {
@@ -34,7 +35,7 @@ const CATEGORIAS: Categoria[] = [
     ],
   },
   {
-    nombre: 'Emergencia', emoji: '🆘', color: '#F44336',
+    nombre: 'Emergencia', emoji: '🆘', color: '#FF8A80',
     frases: [
       { es: 'Necesito ayuda', emoji: '🆘' },
       { es: 'Llamen a la policía', emoji: '🚔' },
@@ -42,7 +43,7 @@ const CATEGORIAS: Categoria[] = [
       { es: 'Estoy perdido', emoji: '📍' },
       { es: '¿Dónde está el hospital?', emoji: '🏨' },
       { es: 'Me robaron', emoji: '🚨' },
-      { es: 'Estoy alérgico a...', emoji: '⚠️' },
+      { es: 'Soy alérgico a...', emoji: '⚠️' },
     ],
   },
   {
@@ -70,7 +71,7 @@ const CATEGORIAS: Categoria[] = [
     ],
   },
   {
-    nombre: 'Hotel', emoji: '🏨', color: '#9C27B0',
+    nombre: 'Hotel', emoji: '🏨', color: '#CE93D8',
     frases: [
       { es: 'Tengo una reserva a nombre de...', emoji: '📋' },
       { es: '¿A qué hora es el check-out?', emoji: '🕐' },
@@ -81,7 +82,7 @@ const CATEGORIAS: Categoria[] = [
     ],
   },
   {
-    nombre: 'Compras', emoji: '🛍️', color: '#E91E63',
+    nombre: 'Compras', emoji: '🛍️', color: '#F48FB1',
     frases: [
       { es: '¿Cuánto cuesta esto?', emoji: '💰' },
       { es: '¿Tiene descuento?', emoji: '🏷️' },
@@ -100,20 +101,39 @@ export default function FrasesUtilesScreen() {
   const [traduciendo, setTraduciendo] = useState<string | null>(null);
   const [modalIdioma, setModalIdioma] = useState(false);
 
+  const [error, setError] = useState('');
+  const pedido = useRef<AbortController | null>(null);
+
   const cat = CATEGORIAS[catActiva];
 
+  // Un solo pedido a la vez. Cancelarlo evita que una respuesta que llega tarde
+  // quede guardada en el idioma que se eligió después.
+  const cancelarPedido = () => {
+    pedido.current?.abort();
+    setTraduciendo(null);
+    setError('');
+  };
+  useEffect(() => () => pedido.current?.abort(), []);
+
   const obtenerTraduccion = async (frase: string) => {
+    cancelarPedido();
     if (traducciones[frase]) {
-      Speech.speak(traducciones[frase], { language: idiomaDestino.codigoVoz, rate: 0.9 });
+      decir(traducciones[frase], idiomaDestino.codigoVoz);
       return;
     }
+    const actual = new AbortController();
+    pedido.current = actual;
     setTraduciendo(frase);
     try {
-      const trad = await traducir(frase, 'es', idiomaDestino.codigo);
+      const trad = await traducir(frase, 'es', idiomaDestino.codigo, actual.signal);
+      if (actual.signal.aborted) return;
       setTraducciones(prev => ({ ...prev, [frase]: trad }));
-      Speech.speak(trad, { language: idiomaDestino.codigoVoz, rate: 0.9 });
-    } catch {}
-    finally { setTraduciendo(null); }
+      decir(trad, idiomaDestino.codigoVoz);
+    } catch (e) {
+      if (!fueCancelado(e)) setError(mensajeDeError(e));
+    } finally {
+      if (pedido.current === actual) setTraduciendo(null);
+    }
   };
 
   return (
@@ -121,7 +141,7 @@ export default function FrasesUtilesScreen() {
       {/* Selector idioma destino */}
       <View style={styles.idiomaRow}>
         <Text style={styles.idiomaLabel}>Traducir al:</Text>
-        <TouchableOpacity style={styles.idiomaSel} onPress={() => setModalIdioma(true)}>
+        <TouchableOpacity style={styles.idiomaSel} onPress={() => setModalIdioma(true)} accessibilityRole="button">
           <Text style={styles.idiomaBandera}>{idiomaDestino.bandera}</Text>
           <Text style={styles.idiomaNombre}>{idiomaDestino.nombre}</Text>
           <Text style={styles.idiomaArrow}>▾</Text>
@@ -134,13 +154,16 @@ export default function FrasesUtilesScreen() {
           <TouchableOpacity
             key={i}
             style={[styles.catBtn, catActiva === i && { backgroundColor: c.color + '22', borderColor: c.color }]}
-            onPress={() => { setCatActiva(i); setTraducciones({}); }}
+            onPress={() => { cancelarPedido(); setCatActiva(i); }}
+            accessibilityRole="button" accessibilityState={{ selected: catActiva === i }}
           >
             <Text style={styles.catEmoji}>{c.emoji}</Text>
             <Text style={[styles.catNombre, catActiva === i && { color: c.color }]}>{c.nombre}</Text>
           </TouchableOpacity>
         ))}
       </ScrollView>
+
+      {error ? <Text style={styles.error} accessibilityRole="alert">{error}</Text> : null}
 
       {/* Frases */}
       <ScrollView style={styles.frasesScroll} contentContainerStyle={styles.frasesContent}>
@@ -152,6 +175,7 @@ export default function FrasesUtilesScreen() {
               key={i}
               style={[styles.fraseCard, { borderLeftColor: cat.color }]}
               onPress={() => obtenerTraduccion(f.es)}
+              accessibilityRole="button"
             >
               <View style={styles.fraseHeader}>
                 <Text style={styles.fraseEmoji}>{f.emoji}</Text>
@@ -174,7 +198,7 @@ export default function FrasesUtilesScreen() {
       {modalIdioma && (
         <SelectorIdioma
           actual={idiomaDestino}
-          onSelect={(idioma) => { setIdiomaDestino(idioma); setTraducciones({}); setModalIdioma(false); }}
+          onSelect={(idioma) => { cancelarPedido(); setIdiomaDestino(idioma); setTraducciones({}); setModalIdioma(false); }}
           onClose={() => setModalIdioma(false)}
         />
       )}
@@ -189,7 +213,7 @@ const styles = StyleSheet.create({
     padding: 12, backgroundColor: '#111128',
     borderBottomWidth: 1, borderBottomColor: '#1a1a3a',
   },
-  idiomaLabel: { color: '#888', fontSize: 13 },
+  idiomaLabel: { color: '#a0a0bc', fontSize: 13 },
   idiomaSel: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#1a1a3a', borderRadius: 20, paddingHorizontal: 12, paddingVertical: 8 },
   idiomaBandera: { fontSize: 18 },
   idiomaNombre: { color: '#fff', fontSize: 14, fontWeight: '700' },
@@ -203,7 +227,7 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: '#2a2a5a',
   },
   catEmoji: { fontSize: 16 },
-  catNombre: { color: '#888', fontSize: 13, fontWeight: '600' },
+  catNombre: { color: '#a0a0bc', fontSize: 13, fontWeight: '600' },
 
   frasesScroll: { flex: 1 },
   frasesContent: { padding: 12, gap: 8 },
@@ -215,7 +239,8 @@ const styles = StyleSheet.create({
   fraseEmoji: { fontSize: 24, width: 32, textAlign: 'center' },
   fraseTextos: { flex: 1 },
   fraseEs: { color: '#fff', fontSize: 15, fontWeight: '600' },
-  fraseTraduciendo: { color: '#555', fontSize: 13, marginTop: 4 },
+  fraseTraduciendo: { color: '#9090b0', fontSize: 13, marginTop: 4 },
   fraseTrad: { fontSize: 14, marginTop: 4, fontStyle: 'italic' },
-  frasePlay: { fontSize: 20 },
+  frasePlay: { color: '#9090b0', fontSize: 20 },
+  error: { color: '#FF8A80', textAlign: 'center', padding: 10 },
 });

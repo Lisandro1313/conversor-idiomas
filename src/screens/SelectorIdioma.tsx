@@ -14,7 +14,7 @@ interface Props {
 export default function SelectorIdioma({ actual, onSelect, onClose }: Props) {
   return (
     <Modal transparent animationType="slide" onRequestClose={onClose}>
-      <TouchableOpacity style={styles.overlay} activeOpacity={1} onPress={onClose} />
+      <TouchableOpacity style={styles.overlay} activeOpacity={1} onPress={onClose} accessibilityLabel="Cerrar" />
       <View style={styles.sheet}>
         <Text style={styles.titulo}>Seleccionar idioma</Text>
         <FlatList
@@ -24,6 +24,8 @@ export default function SelectorIdioma({ actual, onSelect, onClose }: Props) {
             <TouchableOpacity
               style={[styles.item, actual.codigo === item.codigo && styles.itemActivo]}
               onPress={() => onSelect(item)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: actual.codigo === item.codigo }}
             >
               <Text style={styles.bandera}>{item.bandera}</Text>
               <Text style={[styles.nombre, actual.codigo === item.codigo && styles.nombreActivo]}>

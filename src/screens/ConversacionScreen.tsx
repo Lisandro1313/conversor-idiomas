@@ -1,63 +1,55 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet,
-  ScrollView, ActivityIndicator, Animated,
+  View, Text, TextInput, TouchableOpacity, StyleSheet,
+  ScrollView, ActivityIndicator, Animated, KeyboardAvoidingView,
 } from 'react-native';
-import * as Speech from 'expo-speech';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useHeaderHeight } from '@react-navigation/elements';
 import { useVoice } from '../hooks/useVoice';
-import { IDIOMAS, Idioma, traducir, getSugerencias } from '../data/idiomas';
+import { useVistaPrevia } from '../hooks/useVistaPrevia';
+import { IDIOMAS, Idioma, getSugerencias } from '../data/idiomas';
+import { mensajeDeError, traducir } from '../services/traduccion';
+import { Mensaje } from '../services/historial';
+import { historial } from '../services/historialLocal';
+import { decir } from '../services/voz';
 import SelectorIdioma from './SelectorIdioma';
 
-export interface Mensaje {
-  id: number;
-  original: string;
-  traducido: string;
-  lado: 'izquierda' | 'derecha';
-  idiomaOrig: string;
-  idiomaTrad: string;
-  fecha?: string;
-}
-
-const HISTORIAL_KEY = 'conversor_historial';
+type Lado = Mensaje['lado'];
 
 export default function ConversacionScreen() {
   const [idiomaIzq, setIdiomaIzq] = useState<Idioma>(IDIOMAS[0]); // Español
   const [idiomaDer, setIdiomaDer] = useState<Idioma>(IDIOMAS[1]); // Inglés
   const [mensajes, setMensajes] = useState<Mensaje[]>([]);
   const [traduciendo, setTraduciendo] = useState(false);
-  const [ladoActivo, setLadoActivo] = useState<'izquierda' | 'derecha' | null>(null);
+  const [ladoActivo, setLadoActivo] = useState<Lado>('izquierda');
   const [sugerencias, setSugerencias] = useState<string[]>([]);
   const [modalIdioma, setModalIdioma] = useState<'izq' | 'der' | null>(null);
   const [errorTraduccion, setErrorTraduccion] = useState('');
-  const [pulseAnim] = useState(new Animated.Value(1));
+  const [borrador, setBorrador] = useState('');
+  const [pulseAnim] = useState(() => new Animated.Value(1));
+  const listaRef = useRef<ScrollView>(null);
+  const altoHeader = useHeaderHeight();
 
-  const { escuchando, textoReconocido, error, iniciarEscucha, detenerEscucha } = useVoice();
+  // Al enviar se apaga la vista previa, para no pedir dos veces lo mismo
+  const vista = useVistaPrevia(traduciendo ? '' : borrador, idiomaIzq.codigo, idiomaDer.codigo);
+  const { escuchando, parcial, error, iniciarEscucha, detenerEscucha } = useVoice(
+    texto => procesarTexto(texto, ladoActivo),
+  );
 
   // Animación pulso micrófono
   useEffect(() => {
-    if (escuchando) {
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, { toValue: 1.3, duration: 600, useNativeDriver: true }),
-          Animated.timing(pulseAnim, { toValue: 1, duration: 600, useNativeDriver: true }),
-        ])
-      ).start();
-    } else {
-      pulseAnim.setValue(1);
-    }
+    if (!escuchando) return;
+    const pulso = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1.05, duration: 600, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 600, useNativeDriver: true }),
+      ])
+    );
+    pulso.start();
+    return () => { pulso.stop(); pulseAnim.setValue(1); };
   }, [escuchando]);
 
-  // Cuando Voice reconoce texto, traducir automáticamente
-  useEffect(() => {
-    if (textoReconocido && ladoActivo && !escuchando) {
-      procesarTexto(textoReconocido, ladoActivo);
-    }
-  }, [textoReconocido, escuchando]);
-
-  const traducirYGuardar = async (
-    texto: string, desde: Idioma, hacia: Idioma, lado: 'izquierda' | 'derecha',
-  ) => {
+  // Devuelve si se pudo traducir, para no perder lo escrito cuando falla
+  const traducirYGuardar = async (texto: string, desde: Idioma, hacia: Idioma, lado: Lado) => {
     setTraduciendo(true);
     setErrorTraduccion('');
     try {
@@ -69,28 +61,36 @@ export default function ConversacionScreen() {
         lado,
         idiomaOrig: desde.nombre,
         idiomaTrad: hacia.nombre,
-        fecha: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
+        fecha: new Date().toLocaleString('es-AR', {
+          day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit',
+        }),
       };
       setMensajes(prev => [...prev, nuevoMensaje]);
       setSugerencias(getSugerencias(texto));
-      Speech.speak(traducido, { language: hacia.codigoVoz, rate: 0.9 });
-
-      // Guardar historial (máximo 50 entradas)
-      const raw = await AsyncStorage.getItem(HISTORIAL_KEY);
-      const hist: Mensaje[] = raw ? JSON.parse(raw) : [];
-      await AsyncStorage.setItem(HISTORIAL_KEY, JSON.stringify([nuevoMensaje, ...hist].slice(0, 50)));
+      decir(traducido, hacia.codigoVoz);
+      // Si no se puede guardar, la traducción igual sirve: no se muestra como error
+      historial.agregar(nuevoMensaje).catch(() => {});
+      return true;
     } catch (e) {
-      setErrorTraduccion(e instanceof Error ? e.message : 'No se pudo traducir.');
+      setErrorTraduccion(mensajeDeError(e));
+      return false;
     } finally {
       setTraduciendo(false);
-      setLadoActivo(null);
     }
   };
 
-  const procesarTexto = (texto: string, lado: 'izquierda' | 'derecha') =>
+  const procesarTexto = (texto: string, lado: Lado) =>
     lado === 'izquierda'
       ? traducirYGuardar(texto, idiomaIzq, idiomaDer, lado)
       : traducirYGuardar(texto, idiomaDer, idiomaIzq, lado);
+
+  const enviarBorrador = async () => {
+    const texto = borrador.trim();
+    if (!texto || ocupado) return;
+    const salioBien = await procesarTexto(texto, 'izquierda');
+    // Si mientras tanto siguió escribiendo, eso no se borra
+    if (salioBien) setBorrador(actual => (actual.trim() === texto ? '' : actual));
+  };
 
   // Las sugerencias están escritas en español, sin importar los idiomas elegidos
   const reproducirSugerencia = (texto: string) => {
@@ -110,34 +110,46 @@ export default function ConversacionScreen() {
     setModalIdioma(null);
   };
 
-  const hablar = async (lado: 'izquierda' | 'derecha') => {
+  const hablar = async (lado: Lado) => {
     if (escuchando) {
-      await detenerEscucha();
+      detenerEscucha();
       return;
     }
+    setErrorTraduccion('');
     const idioma = lado === 'izquierda' ? idiomaIzq : idiomaDer;
     setLadoActivo(lado);
     await iniciarEscucha(idioma.codigoVoz);
   };
 
+  // De a una por vez: así los mensajes quedan en el orden de la charla
+  const ocupado = traduciendo || escuchando;
+  const mensajeError = error || errorTraduccion || vista.error;
+
   return (
-    <View style={styles.container}>
+    <KeyboardAvoidingView style={styles.container} behavior="padding" keyboardVerticalOffset={altoHeader}>
       {/* Header idiomas */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.idiomaBtn} onPress={() => setModalIdioma('izq')}>
+        <TouchableOpacity
+          style={styles.idiomaBtn} disabled={ocupado} onPress={() => setModalIdioma('izq')}
+          accessibilityRole="button" accessibilityLabel={`Cambiar ${idiomaIzq.nombre}`}
+        >
           <Text style={styles.idiomaBandera}>{idiomaIzq.bandera}</Text>
           <Text style={styles.idiomaNombre}>{idiomaIzq.nombre}</Text>
           <Text style={styles.idiomaArrow}>▾</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.swapBtn}
+          style={styles.swapBtn} disabled={ocupado}
+          accessibilityRole="button" accessibilityLabel="Intercambiar idiomas"
           onPress={() => { setIdiomaIzq(idiomaDer); setIdiomaDer(idiomaIzq); }}
         >
           <Text style={styles.swapText}>⇄</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.idiomaBtn} onPress={() => setModalIdioma('der')}>
+        <TouchableOpacity
+          style={styles.idiomaBtn} disabled={ocupado} onPress={() => setModalIdioma('der')}
+          accessibilityRole="button" accessibilityLabel={`Cambiar ${idiomaDer.nombre}`}
+        >
           <Text style={styles.idiomaBandera}>{idiomaDer.bandera}</Text>
           <Text style={styles.idiomaNombre}>{idiomaDer.nombre}</Text>
           <Text style={styles.idiomaArrow}>▾</Text>
@@ -146,17 +158,20 @@ export default function ConversacionScreen() {
 
       {/* Conversación */}
       <ScrollView
+        ref={listaRef}
         style={styles.conversacion}
+        keyboardShouldPersistTaps="handled"
+        onContentSizeChange={() => listaRef.current?.scrollToEnd({ animated: true })}
         contentContainerStyle={styles.conversacionContent}
       >
         {mensajes.length === 0 && (
           <View style={styles.placeholder}>
             <Text style={styles.placeholderEmoji}>🎙️</Text>
             <Text style={styles.placeholderTexto}>
-              Presioná el micrófono y empezá a hablar
+              Hablá con el micrófono o escribí una frase
             </Text>
             <Text style={styles.placeholderSub}>
-              La traducción se reproduce automáticamente
+              La traducción se lee en voz alta. El texto se envía a MyMemory para traducirlo.
             </Text>
           </View>
         )}
@@ -169,6 +184,8 @@ export default function ConversacionScreen() {
           </View>
         ))}
 
+        {escuchando && <Text style={styles.parcial}>{parcial || 'Te escucho...'}</Text>}
+
         {traduciendo && (
           <View style={styles.traduciendo}>
             <ActivityIndicator size="small" color="#4FC3F7" />
@@ -179,43 +196,74 @@ export default function ConversacionScreen() {
 
       {/* Sugerencias */}
       {sugerencias.length > 0 && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.sugerenciasScroll}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.sugerenciasScroll} keyboardShouldPersistTaps="handled">
           {sugerencias.map((s, i) => (
-            <TouchableOpacity key={i} style={styles.sugerenciaBtn} onPress={() => reproducirSugerencia(s)}>
+            <TouchableOpacity
+              key={i} style={styles.sugerenciaBtn} disabled={ocupado}
+              onPress={() => reproducirSugerencia(s)} accessibilityRole="button"
+            >
               <Text style={styles.sugerenciaText}>💬 {s}</Text>
             </TouchableOpacity>
           ))}
         </ScrollView>
       )}
 
-      {/* Micrófonos */}
-      <View style={styles.micRow}>
-        {/* Micrófono izquierda */}
-        <Animated.View style={[styles.micWrapper, ladoActivo === 'izquierda' && { transform: [{ scale: pulseAnim }] }]}>
-          <TouchableOpacity
-            style={[styles.micBtn, ladoActivo === 'izquierda' && styles.micBtnActivo]}
-            onPress={() => hablar('izquierda')}
-          >
-            <Text style={styles.micEmoji}>{ladoActivo === 'izquierda' && escuchando ? '⏹' : '🎙️'}</Text>
-            <Text style={styles.micLabel}>{idiomaIzq.bandera} {idiomaIzq.nombre}</Text>
-          </TouchableOpacity>
-        </Animated.View>
+      {mensajeError ? (
+        <Text style={styles.errorText} accessibilityRole="alert">{mensajeError}</Text>
+      ) : null}
 
-        {/* Micrófono derecha */}
-        <Animated.View style={[styles.micWrapper, ladoActivo === 'derecha' && { transform: [{ scale: pulseAnim }] }]}>
+      {/* Escribir */}
+      <View style={styles.escribir}>
+        {(vista.cargando || vista.texto !== '') && (
+          <Text style={styles.vistaPrevia} numberOfLines={3}>
+            {vista.cargando ? 'Traduciendo...' : vista.texto}
+          </Text>
+        )}
+        <View style={styles.escribirFila}>
+          <TextInput
+            style={styles.entrada}
+            value={borrador}
+            onChangeText={setBorrador}
+            onSubmitEditing={enviarBorrador}
+            placeholder={`Escribí en ${idiomaIzq.nombre.toLowerCase()}`}
+            placeholderTextColor={GRIS}
+            accessibilityLabel={`Texto en ${idiomaIzq.nombre.toLowerCase()}`}
+            maxLength={500}
+            returnKeyType="send"
+            submitBehavior="submit"
+          />
           <TouchableOpacity
-            style={[styles.micBtn, ladoActivo === 'derecha' && styles.micBtnActivo]}
-            onPress={() => hablar('derecha')}
+            style={[styles.enviar, (!borrador.trim() || ocupado) && styles.apagado]}
+            disabled={!borrador.trim() || ocupado}
+            onPress={enviarBorrador}
+            accessibilityRole="button"
           >
-            <Text style={styles.micEmoji}>{ladoActivo === 'derecha' && escuchando ? '⏹' : '🎙️'}</Text>
-            <Text style={styles.micLabel}>{idiomaDer.bandera} {idiomaDer.nombre}</Text>
+            <Text style={styles.enviarTexto}>Traducir</Text>
           </TouchableOpacity>
-        </Animated.View>
+        </View>
       </View>
 
-      {error || errorTraduccion ? (
-        <Text style={styles.errorText}>{error || errorTraduccion}</Text>
-      ) : null}
+      {/* Micrófonos */}
+      <View style={styles.micRow}>
+        {([['izquierda', idiomaIzq], ['derecha', idiomaDer]] as const).map(([lado, idioma]) => {
+          const activo = escuchando && ladoActivo === lado;
+          const bloqueado = traduciendo || (escuchando && !activo);
+          return (
+            <Animated.View key={lado} style={[styles.micWrapper, activo && { transform: [{ scale: pulseAnim }] }]}>
+              <TouchableOpacity
+                style={[styles.micBtn, activo && styles.micBtnActivo, bloqueado && styles.apagado]}
+                disabled={bloqueado}
+                onPress={() => hablar(lado)}
+                accessibilityRole="button"
+                accessibilityLabel={activo ? 'Dejar de escuchar' : `Hablar en ${idioma.nombre.toLowerCase()}`}
+              >
+                <Text style={styles.micEmoji}>{activo ? '⏹' : '🎙️'}</Text>
+                <Text style={styles.micLabel}>{idioma.bandera} {idioma.nombre}</Text>
+              </TouchableOpacity>
+            </Animated.View>
+          );
+        })}
+      </View>
 
       {/* Modal selector idioma */}
       {modalIdioma && (
@@ -225,12 +273,13 @@ export default function ConversacionScreen() {
           onClose={() => setModalIdioma(null)}
         />
       )}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
+const GRIS = '#9090b0';
+
 const styles = StyleSheet.create({
-  micWrapper: { flex: 1 },
   container: { flex: 1, backgroundColor: '#0a0a1a' },
   header: {
     flexDirection: 'row', alignItems: 'center',
@@ -254,7 +303,7 @@ const styles = StyleSheet.create({
   placeholder: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 60 },
   placeholderEmoji: { fontSize: 60, marginBottom: 16 },
   placeholderTexto: { color: '#ccc', fontSize: 17, textAlign: 'center', fontWeight: '600' },
-  placeholderSub: { color: '#555', fontSize: 14, marginTop: 8, textAlign: 'center' },
+  placeholderSub: { color: GRIS, fontSize: 14, marginTop: 8, textAlign: 'center' },
   mensajeBurbuja: {
     backgroundColor: '#111128', borderRadius: 16,
     padding: 14, borderLeftWidth: 3, borderLeftColor: '#4FC3F7',
@@ -281,20 +330,39 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 10, marginRight: 8, marginVertical: 8,
   },
   sugerenciaText: { color: '#4FC3F7', fontSize: 13, fontWeight: '600' },
-  micRow: {
-    flexDirection: 'row', gap: 12, padding: 16,
+  parcial: { color: '#ccc', fontSize: 16, fontStyle: 'italic', textAlign: 'center' },
+  escribir: {
+    paddingHorizontal: 16, paddingTop: 12, gap: 8,
     backgroundColor: '#111128', borderTopWidth: 1, borderTopColor: '#1a1a3a',
+  },
+  vistaPrevia: { color: '#4FC3F7', fontSize: 15 },
+  escribirFila: { flexDirection: 'row', gap: 8 },
+  entrada: {
+    flex: 1, minWidth: 0, color: '#fff', fontSize: 16, backgroundColor: '#1a1a3a',
+    borderRadius: 12, borderWidth: 1, borderColor: '#2a2a5a',
+    paddingHorizontal: 14, paddingVertical: 11,
+  },
+  enviar: {
+    backgroundColor: '#4FC3F7', borderRadius: 12,
+    paddingHorizontal: 16, justifyContent: 'center',
+  },
+  enviarTexto: { color: '#0a0a1a', fontSize: 15, fontWeight: '700' },
+  apagado: { opacity: 0.4 },
+  micWrapper: { flex: 1 },
+  micRow: {
+    flexDirection: 'row', gap: 12, padding: 16, paddingTop: 12,
+    backgroundColor: '#111128',
   },
   micBtn: {
     flex: 1, alignItems: 'center', backgroundColor: '#1a1a3a',
-    borderRadius: 18, paddingVertical: 18,
+    borderRadius: 18, paddingVertical: 10,
     borderWidth: 2, borderColor: '#2a2a5a',
   },
   micBtnActivo: { borderColor: '#4FC3F7', backgroundColor: '#0d1f3a' },
-  micEmoji: { fontSize: 34, marginBottom: 6 },
+  micEmoji: { color: '#fff', fontSize: 26, marginBottom: 4 },
   micLabel: { color: '#ccc', fontSize: 13, fontWeight: '600' },
   errorText: {
-    color: '#E74C3C', textAlign: 'center',
+    color: '#FF8A80', textAlign: 'center', paddingHorizontal: 16,
     paddingVertical: 8, backgroundColor: '#111128',
   },
 });

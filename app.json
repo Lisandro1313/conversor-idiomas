@@ -14,11 +14,7 @@
     },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.lisandro1313.traductorenvivo",
-      "infoPlist": {
-        "NSSpeechRecognitionUsageDescription": "Necesitamos acceso al micrófono para traducir tu voz en tiempo real.",
-        "NSMicrophoneUsageDescription": "Necesitamos acceso al micrófono para escuchar y traducir tu voz."
-      }
+      "bundleIdentifier": "com.lisandro1313.traductorenvivo"
     },
     "android": {
       "adaptiveIcon": {
@@ -27,10 +23,25 @@
       },
       "package": "com.lisandro1313.traductorenvivo",
       "permissions": ["RECORD_AUDIO"],
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
+      "allowBackup": false,
       "edgeToEdgeEnabled": true
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Necesitamos el micrófono para escuchar y traducir tu voz.",
+          "speechRecognitionPermission": "Necesitamos reconocer tu voz para convertirla en texto y traducirla."
+        }
+      ]
+    ]
   }
 }

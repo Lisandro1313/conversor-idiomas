@@ -1,5 +1,4 @@
-import 'react-native-gesture-handler';
-import { NavigationContainer } from '@react-navigation/native';
+import { DarkTheme, NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Text } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -11,7 +10,7 @@ const Tab = createBottomTabNavigator();
 
 export default function App() {
   return (
-    <NavigationContainer>
+    <NavigationContainer theme={DarkTheme}>
       <StatusBar style="light" />
       <Tab.Navigator
         screenOptions={{
@@ -21,7 +20,8 @@ export default function App() {
             borderTopWidth: 1,
           },
           tabBarActiveTintColor: '#4FC3F7',
-          tabBarInactiveTintColor: '#555',
+          tabBarInactiveTintColor: '#9090b0',
+          tabBarHideOnKeyboard: true,
           tabBarLabelStyle: { fontSize: 12, fontWeight: '600' },
           tabBarIconStyle: { height: 20 },
           headerStyle: { backgroundColor: '#111128' },

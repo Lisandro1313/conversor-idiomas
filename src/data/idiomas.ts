@@ -20,21 +20,6 @@ export const IDIOMAS: Idioma[] = [
   { codigo: 'hi', codigoVoz: 'hi-IN', nombre: 'Hindi', bandera: '🇮🇳' },
 ];
 
-export async function traducir(texto: string, desde: string, hacia: string): Promise<string> {
-  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(texto)}&langpair=${desde}|${hacia}`;
-  let data;
-  try {
-    data = await (await fetch(url)).json();
-  } catch {
-    throw new Error('No se pudo traducir. Verificá tu conexión.');
-  }
-  // MyMemory manda el estado como número o como texto según el caso
-  const estado = Number(data.responseStatus);
-  if (estado === 429) throw new Error('Se alcanzó el límite diario de traducciones. Probá de nuevo mañana.');
-  if (estado !== 200) throw new Error('El servicio no pudo traducir ese texto.');
-  return data.responseData.translatedText;
-}
-
 // Sugerencias de respuesta según contexto básico
 export const SUGERENCIAS: { [key: string]: string[] } = {
   saludo: ['Hola, ¿cómo estás?', 'Mucho gusto', 'Buenos días', '¿Hablas español?'],

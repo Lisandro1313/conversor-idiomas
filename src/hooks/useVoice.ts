@@ -1,47 +1,51 @@
-import { useState, useEffect, useCallback } from 'react';
-import Voice, {
-  SpeechResultsEvent,
-  SpeechErrorEvent,
-} from '@react-native-voice/voice';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ExpoSpeechRecognitionModule as Reconocedor,
+  useSpeechRecognitionEvent,
+} from 'expo-speech-recognition';
+import { mensajeDeVoz } from '../data/erroresVoz';
 
-export function useVoice() {
+// Llama a onTexto una sola vez por frase, con el resultado final
+export function useVoice(onTexto: (texto: string) => void) {
   const [escuchando, setEscuchando] = useState(false);
-  const [textoReconocido, setTextoReconocido] = useState('');
+  const [parcial, setParcial] = useState('');
   const [error, setError] = useState('');
+  const ultimoTexto = useRef('');
 
-  useEffect(() => {
-    Voice.onSpeechStart = () => setEscuchando(true);
-    Voice.onSpeechEnd = () => setEscuchando(false);
-    Voice.onSpeechResults = (e: SpeechResultsEvent) => {
-      if (e.value && e.value.length > 0) {
-        setTextoReconocido(e.value[0]);
-      }
-    };
-    Voice.onSpeechError = (e: SpeechErrorEvent) => {
-      setError(e.error?.message || 'Error de reconocimiento');
-      setEscuchando(false);
-    };
+  useSpeechRecognitionEvent('result', e => {
+    ultimoTexto.current = e.results[0]?.transcript.trim() ?? '';
+    setParcial(ultimoTexto.current);
+  });
+  useSpeechRecognitionEvent('error', e => {
+    ultimoTexto.current = '';
+    setError(mensajeDeVoz(e.error));
+  });
+  // "end" llega siempre, también después de un error
+  useSpeechRecognitionEvent('end', () => {
+    const texto = ultimoTexto.current;
+    ultimoTexto.current = '';
+    setEscuchando(false);
+    setParcial('');
+    if (texto) onTexto(texto);
+  });
 
-    return () => {
-      Voice.destroy().then(Voice.removeAllListeners);
-    };
-  }, []);
+  useEffect(() => () => Reconocedor.abort(), []);
 
   const iniciarEscucha = useCallback(async (codigoIdioma: string) => {
+    setError('');
+    setEscuchando(true);
     try {
-      setTextoReconocido('');
-      setError('');
-      await Voice.start(codigoIdioma);
+      if (!Reconocedor.isRecognitionAvailable()) throw new Error('service-not-allowed');
+      const permiso = await Reconocedor.requestPermissionsAsync();
+      if (!permiso.granted) throw new Error('not-allowed');
+      Reconocedor.start({ lang: codigoIdioma, interimResults: true });
     } catch (e) {
-      setError('No se pudo iniciar el micrófono');
+      setEscuchando(false);
+      setError(mensajeDeVoz(e instanceof Error ? e.message : ''));
     }
   }, []);
 
-  const detenerEscucha = useCallback(async () => {
-    try {
-      await Voice.stop();
-    } catch {}
-  }, []);
+  const detenerEscucha = useCallback(() => Reconocedor.stop(), []);
 
-  return { escuchando, textoReconocido, error, iniciarEscucha, detenerEscucha };
+  return { escuchando, parcial, error, iniciarEscucha, detenerEscucha };
 }
