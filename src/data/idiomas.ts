@@ -44,18 +44,13 @@ export const SUGERENCIAS: { [key: string]: string[] } = {
 };
 
 export function getSugerencias(texto: string): string[] {
-  const t = texto.toLowerCase();
-  if (t.includes('hola') || t.includes('hello') || t.includes('hi') || t.includes('buenos')) {
-    return SUGERENCIAS.saludo;
-  }
-  if (t.includes('gracias') || t.includes('thank') || t.includes('adios') || t.includes('bye')) {
-    return SUGERENCIAS.despedida;
-  }
-  if (t.includes('no') || t.includes('repeat') || t.includes('slow')) {
-    return SUGERENCIAS.negacion;
-  }
-  if (t.includes('help') || t.includes('ayuda') || t.includes('where') || t.includes('donde')) {
-    return SUGERENCIAS.ayuda;
-  }
+  // Por palabra entera: con includes(), "no" aparecía en "noche" y "hi" en "chico"
+  const palabras = texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z]+/);
+  const contiene = (...claves: string[]) => claves.some(c => palabras.includes(c));
+
+  if (contiene('hola', 'hello', 'hi', 'buenos', 'buenas')) return SUGERENCIAS.saludo;
+  if (contiene('gracias', 'thank', 'thanks', 'adios', 'bye')) return SUGERENCIAS.despedida;
+  if (contiene('ayuda', 'help', 'donde', 'where')) return SUGERENCIAS.ayuda;
+  if (contiene('no', 'repeat', 'slow')) return SUGERENCIAS.negacion;
   return SUGERENCIAS.afirmacion;
 }

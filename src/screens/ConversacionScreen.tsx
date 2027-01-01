@@ -29,6 +29,7 @@ export default function ConversacionScreen() {
   const [ladoActivo, setLadoActivo] = useState<'izquierda' | 'derecha' | null>(null);
   const [sugerencias, setSugerencias] = useState<string[]>([]);
   const [modalIdioma, setModalIdioma] = useState<'izq' | 'der' | null>(null);
+  const [errorTraduccion, setErrorTraduccion] = useState('');
   const [pulseAnim] = useState(new Animated.Value(1));
 
   const { escuchando, textoReconocido, error, iniciarEscucha, detenerEscucha } = useVoice();
@@ -54,11 +55,11 @@ export default function ConversacionScreen() {
     }
   }, [textoReconocido, escuchando]);
 
-  const procesarTexto = async (texto: string, lado: 'izquierda' | 'derecha') => {
+  const traducirYGuardar = async (
+    texto: string, desde: Idioma, hacia: Idioma, lado: 'izquierda' | 'derecha',
+  ) => {
     setTraduciendo(true);
-    const desde = lado === 'izquierda' ? idiomaIzq : idiomaDer;
-    const hacia = lado === 'izquierda' ? idiomaDer : idiomaIzq;
-
+    setErrorTraduccion('');
     try {
       const traducido = await traducir(texto, desde.codigo, hacia.codigo);
       const nuevoMensaje: Mensaje = {
@@ -70,24 +71,43 @@ export default function ConversacionScreen() {
         idiomaTrad: hacia.nombre,
         fecha: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
       };
-      setMensajes(prev => {
-        const nuevos = [...prev, nuevoMensaje];
-        // Guardar historial (máximo 50 entradas)
-        AsyncStorage.getItem(HISTORIAL_KEY).then(raw => {
-          const hist: Mensaje[] = raw ? JSON.parse(raw) : [];
-          const actualizado = [nuevoMensaje, ...hist].slice(0, 50);
-          AsyncStorage.setItem(HISTORIAL_KEY, JSON.stringify(actualizado));
-        });
-        return nuevos;
-      });
+      setMensajes(prev => [...prev, nuevoMensaje]);
       setSugerencias(getSugerencias(texto));
       Speech.speak(traducido, { language: hacia.codigoVoz, rate: 0.9 });
-    } catch {
-      // silencio si falla
+
+      // Guardar historial (máximo 50 entradas)
+      const raw = await AsyncStorage.getItem(HISTORIAL_KEY);
+      const hist: Mensaje[] = raw ? JSON.parse(raw) : [];
+      await AsyncStorage.setItem(HISTORIAL_KEY, JSON.stringify([nuevoMensaje, ...hist].slice(0, 50)));
+    } catch (e) {
+      setErrorTraduccion(e instanceof Error ? e.message : 'No se pudo traducir.');
     } finally {
       setTraduciendo(false);
       setLadoActivo(null);
     }
+  };
+
+  const procesarTexto = (texto: string, lado: 'izquierda' | 'derecha') =>
+    lado === 'izquierda'
+      ? traducirYGuardar(texto, idiomaIzq, idiomaDer, lado)
+      : traducirYGuardar(texto, idiomaDer, idiomaIzq, lado);
+
+  // Las sugerencias están escritas en español, sin importar los idiomas elegidos
+  const reproducirSugerencia = (texto: string) => {
+    const hacia = idiomaDer.codigo === 'es' ? idiomaIzq : idiomaDer;
+    const lado = idiomaDer.codigo === 'es' ? 'derecha' : 'izquierda';
+    return traducirYGuardar(texto, IDIOMAS[0], hacia, lado);
+  };
+
+  const elegirIdioma = (idioma: Idioma) => {
+    const [actual, otro] = modalIdioma === 'izq' ? [idiomaIzq, idiomaDer] : [idiomaDer, idiomaIzq];
+    const [setActual, setOtro] = modalIdioma === 'izq'
+      ? [setIdiomaIzq, setIdiomaDer]
+      : [setIdiomaDer, setIdiomaIzq];
+    // Elegir el idioma del otro lado los intercambia: nunca quedan los dos iguales
+    if (idioma.codigo === otro.codigo) setOtro(actual);
+    setActual(idioma);
+    setModalIdioma(null);
   };
 
   const hablar = async (lado: 'izquierda' | 'derecha') => {
@@ -98,22 +118,6 @@ export default function ConversacionScreen() {
     const idioma = lado === 'izquierda' ? idiomaIzq : idiomaDer;
     setLadoActivo(lado);
     await iniciarEscucha(idioma.codigoVoz);
-  };
-
-  const reproducirSugerencia = async (texto: string) => {
-    setTraduciendo(true);
-    try {
-      const traducido = await traducir(texto, idiomaIzq.codigo, idiomaDer.codigo);
-      Speech.speak(traducido, { language: idiomaDer.codigoVoz, rate: 0.9 });
-      const nuevoMensaje: Mensaje = {
-        id: Date.now(),
-        original: texto,
-        traducido,
-        lado: 'izquierda',
-      };
-      setMensajes(prev => [...prev, nuevoMensaje]);
-    } catch {}
-    finally { setTraduciendo(false); }
   };
 
   return (
@@ -187,7 +191,7 @@ export default function ConversacionScreen() {
       {/* Micrófonos */}
       <View style={styles.micRow}>
         {/* Micrófono izquierda */}
-        <Animated.View style={ladoActivo === 'izquierda' ? { transform: [{ scale: pulseAnim }] } : {}}>
+        <Animated.View style={[styles.micWrapper, ladoActivo === 'izquierda' && { transform: [{ scale: pulseAnim }] }]}>
           <TouchableOpacity
             style={[styles.micBtn, ladoActivo === 'izquierda' && styles.micBtnActivo]}
             onPress={() => hablar('izquierda')}
@@ -198,7 +202,7 @@ export default function ConversacionScreen() {
         </Animated.View>
 
         {/* Micrófono derecha */}
-        <Animated.View style={ladoActivo === 'derecha' ? { transform: [{ scale: pulseAnim }] } : {}}>
+        <Animated.View style={[styles.micWrapper, ladoActivo === 'derecha' && { transform: [{ scale: pulseAnim }] }]}>
           <TouchableOpacity
             style={[styles.micBtn, ladoActivo === 'derecha' && styles.micBtnActivo]}
             onPress={() => hablar('derecha')}
@@ -209,17 +213,15 @@ export default function ConversacionScreen() {
         </Animated.View>
       </View>
 
-      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+      {error || errorTraduccion ? (
+        <Text style={styles.errorText}>{error || errorTraduccion}</Text>
+      ) : null}
 
       {/* Modal selector idioma */}
       {modalIdioma && (
         <SelectorIdioma
           actual={modalIdioma === 'izq' ? idiomaIzq : idiomaDer}
-          onSelect={(idioma) => {
-            if (modalIdioma === 'izq') setIdiomaIzq(idioma);
-            else setIdiomaDer(idioma);
-            setModalIdioma(null);
-          }}
+          onSelect={elegirIdioma}
           onClose={() => setModalIdioma(null)}
         />
       )}
@@ -228,6 +230,7 @@ export default function ConversacionScreen() {
 }
 
 const styles = StyleSheet.create({
+  micWrapper: { flex: 1 },
   container: { flex: 1, backgroundColor: '#0a0a1a' },
   header: {
     flexDirection: 'row', alignItems: 'center',

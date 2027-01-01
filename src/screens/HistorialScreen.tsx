@@ -7,6 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Speech from 'expo-speech';
 import { useFocusEffect } from '@react-navigation/native';
 import { Mensaje } from './ConversacionScreen';
+import { IDIOMAS } from '../data/idiomas';
 
 const HISTORIAL_KEY = 'conversor_historial';
 
@@ -34,7 +35,8 @@ export default function HistorialScreen() {
   };
 
   const reproducir = (m: Mensaje) => {
-    Speech.speak(m.traducido, { rate: 0.9 });
+    const idioma = IDIOMAS.find(i => i.nombre === m.idiomaTrad);
+    Speech.speak(m.traducido, { language: idioma?.codigoVoz, rate: 0.9 });
   };
 
   if (historial.length === 0) {
